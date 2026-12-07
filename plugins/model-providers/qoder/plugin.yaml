@@ -1,0 +1,5 @@
+name: qoder-provider
+kind: model-provider
+version: 1.0.0
+description: Qoder — OpenAI-compatible bridge over the Qoder Agent SDK (PAT auth)
+author: deck
