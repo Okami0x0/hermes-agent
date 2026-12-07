@@ -13,6 +13,12 @@ change. The credential is the user's Qoder PAT: paste it as this provider's API 
 (``QODER_PERSONAL_ACCESS_TOKEN``) and the bridge forwards it to the SDK per request,
 so the token is never stored by the bridge itself.
 
+The picker list is Qoder's live catalog, read through the SDK and cached: which models an
+account may use is account state (a quota-exhausted account is left with the free model), so
+it is fetched rather than assumed. ``GET /v1/models/detail`` shows every model with its
+enabled flag and the quota summary, ``GET /v1/modes`` shows the effort ladder, permission
+modes, thinking modes and context windows, and ``POST /v1/models/refresh`` re-fetches now.
+
 Knobs (all optional, read by the bridge process): ``QODER_BRIDGE_*`` — see bridge.py.
 Point ``QODER_BASE_URL`` elsewhere to run the bridge on another machine or port.
 """
@@ -156,13 +162,33 @@ class QoderProfile(ProviderProfile):
     def fetch_models(
         self, *, api_key: str | None = None, base_url: str | None = None, timeout: float = 8.0
     ) -> list[str] | None:
-        """Live model list from the bridge (``/v1/models``), else the curated fallback."""
+        """Live model list from the bridge (``/v1/models``), else the curated fallback.
+
+        The bridge serves its cache and re-fetches Qoder's catalog in the background, so the
+        first call after startup can still show only the default model and the next one shows
+        everything the account is entitled to right now. ``POST /v1/models/refresh`` waits.
+        """
         try:
             data = _get(f"{(base_url or _base_url()).rstrip('/')}/models", timeout)
             ids = [str(entry.get("id")) for entry in data.get("data", []) if entry.get("id")]
             return ids or None
         except Exception:
             return None
+
+    def build_api_kwargs_extras(
+        self, *, reasoning_config: dict | None = None, **context: Any,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Qoder's reasoning effort rides the standard ``reasoning_effort`` field.
+
+        Unset stays unset (Qoder's own default per model); the bridge maps the level onto
+        ``--reasoning-effort`` and drops one the selected model does not list.
+        """
+        if not isinstance(reasoning_config, dict):
+            return {}, {}
+        if reasoning_config.get("enabled") is False:
+            return {}, {"reasoning_effort": "none"}
+        effort = str(reasoning_config.get("effort") or "").strip().lower()
+        return {}, ({"reasoning_effort": effort} if effort else {})
 
     def setup_status(self, **kwargs: Any) -> dict[str, Any] | None:
         """Bridge health plus whether a credential is reachable, for ``hermes auth``/setup copy."""
